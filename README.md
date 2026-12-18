@@ -96,6 +96,7 @@ WeirdLoot is a World of Warcraft 3.3.5a addon for Wrath-era raid loot handling. 
 - `/wl loan cancel` ends a running master-loot loan.
 - `/wl deer <name>` sets the designated disenchanter.
 - `/wl guild` shows the guild-roster data the addon derived.
+- `/wl ver` lists group members whose version or loot session differs; `/wl ver2` also whispers them, `/wl ver3` names them in raid chat.
 - `/wl test` toggles test mode.
 
 ## Layout
