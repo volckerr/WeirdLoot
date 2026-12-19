@@ -688,6 +688,12 @@ function addon:HandleSlashCommand(msg)
             and "ON (new loot lands as Skipped; revisit from the loot tab)."
             or "OFF."))
         if self.RefreshOptionsTab then self:RefreshOptionsTab() end
+    elseif command == "ver" or command == "version" then
+        self:RunVersionCheck(1)
+    elseif command == "ver2" or command == "version2" then
+        self:RunVersionCheck(2)
+    elseif command == "ver3" or command == "version3" then
+        self:RunVersionCheck(3)
     elseif command == "loan cancel" or command == "loancancel" then
         if self:ActiveMLLoan() then
             self:EndMLLoan("cancelled")
