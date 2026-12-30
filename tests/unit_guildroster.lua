@@ -1101,4 +1101,77 @@ H.test("session snapshot carries in-raid overrides; upsert-only, raid-scoped", f
     H.eq(raider.addon:GetRosterOverride("Thirdguy").specName, "arcane", "unrelated local override untouched")
 end)
 
+------------------------------------------------------------------------
+-- Event debounce: driven through the real OnUpdate frames
+------------------------------------------------------------------------
+local function guildWorld()
+    local w = F.makeWorld("Debouncer", false)
+    local e, a = w.env, w.addon
+    w.offline = false
+    e.IsInGuild = function() return true end
+    e.CanViewOfficerNote = function() return true end
+    e.GetGuildRosterShowOffline = function() return w.offline end
+    e.SetGuildRosterShowOffline = function(on) w.offline = on and true or false end
+    e.GuildRoster = function() end
+    e.GetNumGuildMembers = function() return w.offline and 2 or 1 end
+    e.GetGuildRosterInfo = function(i)
+        return i == 1 and "Onliner" or "Sleeper", "Raider", 6, 80, "Mage", "Dalaran", "", "fro", i == 1, "", "MAGE"
+    end
+    w.scans, w.refreshes = 0, 0
+    local scan, refresh = a.RefreshGuildRoster, a.RefreshRoster
+    a.RefreshGuildRoster = function(...) w.scans = w.scans + 1; return scan(...) end
+    a.RefreshRoster = function(...) w.refreshes = w.refreshes + 1; return refresh(...) end
+    w.wait = function(n) F.advanceClock(n); F.pump(w, n) end
+    return w, a
+end
+
+H.test("GUILD_ROSTER_UPDATE: a login burst of 200 events is one scan, after the last event", function()
+    local w, a = guildWorld()
+    for _ = 1, 200 do a:GUILD_ROSTER_UPDATE(); w.wait(0.01) end
+    H.eq(w.scans, 0, "nothing scanned during the burst")
+    w.wait(0.6)
+    H.eq(w.scans, 1, "one guild scan")
+    H.eq(w.refreshes, 1, "one roster rebuild")
+    H.notNil(a:GetGuildMemberProfile("Onliner"), "guild data landed")
+    w.wait(5)
+    H.eq(w.scans, 1, "nothing left over")
+    a:GUILD_ROSTER_UPDATE(); w.wait(0.6)
+    H.eq(w.scans, 2, "a later event still scans")
+end)
+
+H.test("GUILD_ROSTER_UPDATE: a reply just inside the borrow timeout still gets its full scan", function()
+    local w, a = guildWorld()
+    a:RequestGuildRoster()
+    w.wait(2.9)
+    a:GUILD_ROSTER_UPDATE()
+    w.wait(0.2)                                      -- past the borrow's original 3 s
+    H.eq(w.offline, true, "watchdog leaves the answered borrow open")
+    w.wait(0.4)
+    H.notNil(a:GetGuildMemberProfile("Sleeper"), "offline member captured")
+    H.eq(a.guildRoster.hadFullScan, true, "counted as a full scan")
+    H.eq(w.offline, false, "player's filter restored")
+end)
+
+H.test("RequestGuildRoster: a waiting scan runs before the borrow, not inside it", function()
+    local w, a = guildWorld()
+    a:GUILD_ROSTER_UPDATE()
+    a:RequestGuildRoster()
+    H.eq(w.scans, 1, "the waiting scan ran at once")
+    H.eq(a.guildRoster.hadFullScan, false, "and was not taken for the borrow's reply")
+    w.wait(0.6)
+    H.eq(w.scans, 1, "it does not run a second time")
+    H.notNil(a.guildScanRestore, "borrow still waits for its own reply")
+end)
+
+H.test("GUILD_ROSTER_UPDATE: disabling while a scan waits drops it and returns the filter", function()
+    local w, a = guildWorld()
+    a:RequestGuildRoster()
+    a:GUILD_ROSTER_UPDATE()
+    a.db.options.disabled = true
+    w.wait(0.6)
+    H.eq(w.scans, 0, "no scan while disabled")
+    w.wait(4)
+    H.eq(w.offline, false, "watchdog restored the player's filter")
+end)
+
 F.endSuite()
