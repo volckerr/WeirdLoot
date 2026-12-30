@@ -389,6 +389,9 @@ function addon:RequestGuildRoster()
     if not (IsInGuild and IsInGuild()) then
         return
     end
+    -- A waiting scan belongs to the list as it was BEFORE this borrow. Run it now: inside the borrow it
+    -- would pass an online-only list off as the full guild and close the borrow before its reply.
+    if self._guildScanAt then self:RunGuildScan() end
     if SetGuildRosterShowOffline and GetGuildRosterShowOffline then
         local fresh = not self.guildScanRestore
         if fresh then
@@ -614,11 +617,33 @@ function addon:MaybeServeGuildNotes(mlName, epoch)
     self:LogCoreEvent("send", { cmd = "GNOTES", dist = "WHISPER", why = "needflag", n = n, full = full and 1 or 0 })
 end
 
+-- The client fires GUILD_ROSTER_UPDATE about once per guild member at login, and a scan costs a full
+-- roster rebuild plus a repaint of every tab. Scan once, GUILD_SETTLE after the last event of a burst.
+local GUILD_SETTLE = 0.5
+local guildDebounce = CreateFrame("Frame")
+guildDebounce:Hide()
+guildDebounce:SetScript("OnUpdate", function()
+    if not addon._guildScanAt or GetTime() < addon._guildScanAt then return end
+    addon:RunGuildScan()
+end)
+
 function addon:GUILD_ROSTER_UPDATE()
     -- A dispatch arriving while one of our own filter writes is mid-call is the synchronous
     -- re-entrant kind: it describes the PRE-write list and consuming it would close the
     -- borrow before its real reply. Queued events arrive with the flag down.
     if self._guildFilterWriting then return end
+    self._guildScanAt = GetTime() + GUILD_SETTLE
+    -- The reply is here, only its scan is waiting: the watchdog must not close the borrow first.
+    if self.guildScanRestore then
+        self.guildScanRestore.expiresAt = self._guildScanAt + GUILD_SCAN_BORROW_TIMEOUT
+    end
+    guildDebounce:Show()
+end
+
+function addon:RunGuildScan()
+    self._guildScanAt = nil
+    guildDebounce:Hide()
+    if self:IsDisabled() then return end   -- switched off while waiting; the watchdog returns the filter
     self:RefreshGuildRoster()
     -- Attendee profiles resolve through GetRosterProfile, which prefers guild data: a rank or
     -- note edit must re-derive the raid roster, not wait for the next RAID_ROSTER_UPDATE.
